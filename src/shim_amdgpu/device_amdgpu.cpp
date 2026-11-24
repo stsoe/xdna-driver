@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (C) 2025, Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2026, Advanced Micro Devices, Inc. All rights reserved.
 
 #include "device_amdgpu.h"
 #include "shim_amdgpu.h"
+#include "buffer_amdgpu.h"
 
 #include "core/common/query_requests.h"
 #include "core/pcie/linux/pcidev.h"
 
 #include <drm/amdgpu_drm.h>
 #include <drm/drm.h>
-#include <fcntl.h>
 #include <map>
 #include <memory>
-#include <stdexcept>
 #include <sys/ioctl.h>
-#include <unistd.h>
 
 namespace {
 
@@ -152,11 +150,9 @@ struct rom_vbnv
   static result_type
   get(const xrt_core::device* device, key_type)
   {
-    auto pdev = get_pdev(device);
-    auto node = std::string("/dev/dri/renderD") + std::to_string(pdev->m_instance);
-    int fd = open(node.c_str(), O_RDWR | O_CLOEXEC);
-    if (fd < 0)
-      return "Radeon Graphics";
+    // Reuse the fd that the shim keeps open for the device lifetime.
+    auto s = reinterpret_cast<shim_amdgpu::shim*>(device->get_device_handle());
+    int fd = s->fd();
 
     drm_amdgpu_info_device dev_info = {};
     drm_amdgpu_info req = {};
@@ -164,9 +160,7 @@ struct rom_vbnv
     req.return_size = sizeof(dev_info);
     req.query = AMDGPU_INFO_DEV_INFO;
 
-    int rc = ioctl(fd, DRM_IOCTL_AMDGPU_INFO, &req);
-    close(fd);
-    if (rc < 0)
+    if (ioctl(fd, DRM_IOCTL_AMDGPU_INFO, &req) < 0)
       return "Radeon Graphics";
 
     return amdgpu_family_string(dev_info.family);
@@ -289,8 +283,16 @@ close_device()
   auto s = reinterpret_cast<shim*>(get_device_handle());
   if (s)
     delete s;
-  // Deleting the shim drops the last reference to this device — do not
-  // touch any member after this point.
+  // Deleting the shim closes the render node fd and drops the last device
+  // reference — do not touch any member after this point.
+}
+
+std::unique_ptr<xrt_core::buffer_handle>
+device_amdgpu::
+alloc_bo(size_t size, uint64_t flags)
+{
+  auto s = reinterpret_cast<shim*>(get_device_handle());
+  return std::make_unique<buffer_amdgpu>(s->fd(), size, flags);
 }
 
 const query::request&

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (C) 2025, Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2026, Advanced Micro Devices, Inc. All rights reserved.
 
 #include "pdev_amdgpu.h"
 #include "device_amdgpu.h"
@@ -16,7 +16,7 @@ xrt_core::device::handle_type
 pdev_amdgpu::
 create_shim(xrt_core::device::id_type id) const
 {
-  auto s = new shim(id);
+  auto s = new shim(id, m_instance);
   return static_cast<xrt_core::device::handle_type>(s);
 }
 

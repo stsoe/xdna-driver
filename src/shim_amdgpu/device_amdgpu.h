@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (C) 2025, Advanced Micro Devices, Inc. All rights reserved.
+// Copyright (C) 2026, Advanced Micro Devices, Inc. All rights reserved.
 
 #ifndef DEVICE_AMDGPU_H
 #define DEVICE_AMDGPU_H
@@ -33,11 +33,10 @@ public:
   void
   close_device() override;
 
-  // noshim does not stub these new-API pure-virtuals; throw explicitly.
   std::unique_ptr<xrt_core::buffer_handle>
-  alloc_bo(size_t size, uint64_t flags) override
-  { throw xrt_core::ishim::not_supported_error(__func__); }
+  alloc_bo(size_t size, uint64_t flags) override;
 
+  // userptr variant and hw_context are not yet supported.
   std::unique_ptr<xrt_core::buffer_handle>
   alloc_bo(void* userptr, size_t size, uint64_t flags) override
   { throw xrt_core::ishim::not_supported_error(__func__); }
