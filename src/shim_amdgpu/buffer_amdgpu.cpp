@@ -2,11 +2,13 @@
 // Copyright (C) 2026, Advanced Micro Devices, Inc. All rights reserved.
 
 #include "buffer_amdgpu.h"
+#include "shared_amdgpu.h"
 
 #include "core/common/ishim.h"
 
 #include <drm/amdgpu_drm.h>
 #include <drm/drm.h>
+#include <fcntl.h>
 #include <stdexcept>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -106,7 +108,12 @@ std::unique_ptr<xrt_core::shared_handle>
 buffer_amdgpu::
 share() const
 {
-  throw xrt_core::ishim::not_supported_error(__func__);
+  drm_prime_handle prime = {};
+  prime.handle = m_gem_handle;
+  prime.flags  = DRM_CLOEXEC | DRM_RDWR;
+  if (ioctl(m_fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &prime) < 0)
+    throw std::runtime_error("DRM_IOCTL_PRIME_HANDLE_TO_FD failed");
+  return std::make_unique<shared>(prime.fd);
 }
 
 } // namespace shim_amdgpu
