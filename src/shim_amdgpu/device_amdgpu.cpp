@@ -6,6 +6,8 @@
 #include "buffer_amdgpu.h"
 
 #include "core/common/query_requests.h"
+#include "core/common/smi/smi.h"
+#include "core/common/smi/smi_ryzen.h"
 #include "core/pcie/linux/pcidev.h"
 
 #include <drm/amdgpu_drm.h>
@@ -25,6 +27,7 @@ get_pdev(const xrt_core::device* device)
   auto pdev = xrt_core::pci::get_dev(device->get_device_id(), device->is_userpf());
   if (!pdev)
     throw xrt_core::generic_error(EINVAL, "Invalid device handle");
+
   return pdev;
 }
 
@@ -41,6 +44,7 @@ struct sysfs_fcn
     dev->sysfs_get(subdev, entry, err, value, static_cast<ValueType>(-1));
     if (!err.empty())
       throw query::sysfs_error(err);
+
     return value;
   }
 };
@@ -56,6 +60,7 @@ struct sysfs_fcn<std::string>
     dev->sysfs_get(subdev, entry, err, value);
     if (!err.empty())
       throw query::sysfs_error(err);
+
     return value;
   }
 };
@@ -183,6 +188,19 @@ struct default_value
   }
 };
 
+// amdgpu is always a PCI device; no device-tree part string exists.
+// Return empty so callers fall back to the numeric pcie_device id.
+struct device_id_str
+{
+  using result_type = query::device_id_str::result_type;
+
+  static result_type
+  get(const xrt_core::device*, key_type)
+  {
+    return {};
+  }
+};
+
 // sysfs_get: query::request subclass that reads a named sysfs attribute.
 template <typename QueryRequestType>
 struct sysfs_get : virtual QueryRequestType
@@ -216,6 +234,19 @@ struct function0_get : virtual QueryRequestType
   }
 };
 
+// function4_get: extends function0_get with a parameterized get overload.
+template <typename QueryRequestType, typename Getter>
+struct function4_get : function0_get<QueryRequestType, Getter>
+{
+  using function0_get<QueryRequestType, Getter>::get;
+
+  std::any
+  get(const xrt_core::device* device, const std::any& param) const
+  {
+    return Getter::get(device, QueryRequestType::key, param);
+  }
+};
+
 static std::map<query::key_type, std::unique_ptr<query::request>> query_tbl;
 
 template <typename QueryRequestType>
@@ -234,6 +265,64 @@ emplace_func0_request()
     std::make_unique<function0_get<QueryRequestType, Getter>>());
 }
 
+template <typename QueryRequestType, typename Getter>
+static void
+emplace_func4_request()
+{
+  query_tbl.emplace(QueryRequestType::key,
+    std::make_unique<function4_get<QueryRequestType, Getter>>());
+}
+
+struct xrt_smi_config
+{
+  static std::any
+  get(const xrt_core::device*, key_type key)
+  { throw query::no_such_key(key, "Not implemented"); }
+
+  static std::any
+  get(const xrt_core::device* device, key_type key, const std::any& param)
+  {
+    if (key != key_type::xrt_smi_config)
+      throw query::no_such_key(key, "Not implemented");
+
+    const auto type = std::any_cast<query::xrt_smi_config::type>(param);
+    switch (type) {
+    case query::xrt_smi_config::type::options_config:
+      return xrt_core::smi::ryzen::get_smi_config(device);
+    default:
+      throw query::no_such_key(key, "Not implemented");
+    }
+  }
+};
+
+struct xrt_smi_lists
+{
+  static std::any
+  get(const xrt_core::device*, key_type key)
+  { throw query::no_such_key(key, "Not implemented"); }
+
+  static std::any
+  get(const xrt_core::device* device, key_type key, const std::any& param)
+  {
+    if (key != key_type::xrt_smi_lists)
+      throw query::no_such_key(key, "Not implemented");
+
+    const auto type = std::any_cast<query::xrt_smi_lists::type>(param);
+    switch (type) {
+    case query::xrt_smi_lists::type::validate_tests:
+      return xrt_core::smi::get_list("validate", "run");
+    case query::xrt_smi_lists::type::examine_reports:
+      return xrt_core::smi::get_list("examine", "report");
+    case query::xrt_smi_lists::type::configure_option_options:
+      return xrt_core::smi::get_option_options("configure");
+    case query::xrt_smi_lists::type::subcommands:
+      return xrt_core::smi::ryzen::get_subcommands_list(device);
+    default:
+      throw query::no_such_key(key, "Not implemented");
+    }
+  }
+};
+
 static void
 initialize_query_table()
 {
@@ -247,6 +336,9 @@ initialize_query_table()
   emplace_func0_request<query::rom_vbnv,             rom_vbnv>();
   emplace_func0_request<query::device_class,         default_value>();
   emplace_func0_request<query::is_ready,             default_value>();
+  emplace_func0_request<query::device_id_str,        device_id_str>();
+  emplace_func4_request<query::xrt_smi_config,       xrt_smi_config>();
+  emplace_func4_request<query::xrt_smi_lists,        xrt_smi_lists>();
 }
 
 struct X
@@ -302,6 +394,7 @@ lookup_query(query::key_type query_key) const
   auto it = query_tbl.find(query_key);
   if (it == query_tbl.end())
     throw query::no_such_key(query_key);
+
   return *(it->second);
 }
 
